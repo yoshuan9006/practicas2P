@@ -1,147 +1,206 @@
 import 'package:flutter/material.dart';
-
-import 'database/tareas_db.dart';
-import 'services/preferencias_service.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  runApp(const GestorTareasApp());
+  runApp(const PuntosInteresApp());
 }
 
-class GestorTareasApp extends StatelessWidget {
-  const GestorTareasApp({super.key});
+class PuntosInteresApp extends StatelessWidget {
+  const PuntosInteresApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Gestor Offline de Tareas',
+      title: 'Práctica 08 - GPS y Puntos de Interés',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
-      home: const TareasScreen(),
+      theme: ThemeData(colorSchemeSeed: Colors.blue, useMaterial3: true),
+      home: const PuntosInteresScreen(),
     );
   }
 }
 
-class TareasScreen extends StatefulWidget {
-  const TareasScreen({super.key});
+class PuntoInteres {
+  final String nombre;
+  final double latitud;
+  final double longitud;
 
-  @override
-  State<TareasScreen> createState() => _TareasScreenState();
+  const PuntoInteres({
+    required this.nombre,
+    required this.latitud,
+    required this.longitud,
+  });
 }
 
-class _TareasScreenState extends State<TareasScreen> {
-  final _formKey = GlobalKey<FormState>();
-  final _tituloCtrl = TextEditingController();
-  final _descCtrl = TextEditingController();
-
-  List<Map<String, dynamic>> _tareas = [];
-  int? _idEditando;
-  String _filtroActual = 'todas';
-  String _nombreUsuario = 'Cargando...';
+class PuntosInteresScreen extends StatefulWidget {
+  const PuntosInteresScreen({super.key});
 
   @override
-  void initState() {
-    super.initState();
-    _inicializarDatos();
-  }
+  State<PuntosInteresScreen> createState() => _PuntosInteresScreenState();
+}
 
-  Future<void> _inicializarDatos() async {
-    final filtroGuardado = await PreferenciasService.leerFiltro();
-    final usuarioGuardado = await PreferenciasService.leerUsuario();
+class _PuntosInteresScreenState extends State<PuntosInteresScreen> {
+  Position? _posicionActual;
+  String _estadoGps = 'Presiona el botón para obtener tu ubicación actual';
+  bool _cargandoGps = false;
+
+  // Lista con 3 ubicaciones iniciales (puedes agregar más con el botón +)
+  final List<PuntoInteres> _puntos = [
+    const PuntoInteres(
+      nombre: 'ITESCAM (Campus Hecelchakán)',
+      latitud: 20.1764,
+      longitud: -90.1342,
+    ),
+    const PuntoInteres(
+      nombre: 'Parque Principal Hecelchakán',
+      latitud: 20.1778,
+      longitud: -90.1353,
+    ),
+    const PuntoInteres(
+      nombre: 'Catedral de Campeche',
+      latitud: 19.8454,
+      longitud: -90.5364,
+    ),
+  ];
+
+  Future<void> _obtenerUbicacion() async {
     setState(() {
-      _filtroActual = filtroGuardado;
-      _nombreUsuario = usuarioGuardado;
+      _cargandoGps = true;
+      _estadoGps = 'Verificando servicio y permisos de ubicación...';
     });
-    await _cargarTareas();
-  }
 
-  Future<void> _cargarTareas() async {
-    final lista = await TareasDB.listar(filtro: _filtroActual);
-    setState(() {
-      _tareas = lista;
-    });
-  }
+    try {
+      // 1. Verificar si el servicio de ubicación (GPS) está encendido
+      final servicioActivo = await Geolocator.isLocationServiceEnabled();
+      if (!servicioActivo) {
+        setState(() {
+          _estadoGps =
+              'El servicio de ubicación (GPS) está desactivado. Enciéndelo.';
+          _cargandoGps = false;
+        });
+        return;
+      }
 
-  Future<void> _guardarTarea() async {
-    if (!_formKey.currentState!.validate()) return;
+      // 2. Verificar y solicitar permisos en tiempo de ejecución
+      var permiso = await Geolocator.checkPermission();
+      if (permiso == LocationPermission.denied) {
+        permiso = await Geolocator.requestPermission();
+        if (permiso == LocationPermission.denied) {
+          setState(() {
+            _estadoGps = 'Permiso de ubicación denegado por el usuario.';
+            _cargandoGps = false;
+          });
+          return;
+        }
+      }
 
-    final titulo = _tituloCtrl.text.trim();
-    final desc = _descCtrl.text.trim();
+      if (permiso == LocationPermission.deniedForever) {
+        setState(() {
+          _estadoGps = 'Permiso denegado permanentemente. Habilítalo desde los ajustes de la app.';
+          _cargandoGps = false;
+        });
+        return;
+      }
 
-    if (_idEditando == null) {
-      await TareasDB.insertar(titulo, desc);
-      _mostrarMensaje('Tarea agregada localmente');
-    } else {
-      await TareasDB.actualizar(_idEditando!, titulo, desc);
-      _mostrarMensaje('Tarea actualizada');
+      // 3. Obtener coordenadas actuales
+      final posicion = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
+      );
+
+      setState(() {
+        _posicionActual = posicion;
+        _estadoGps = 'Ubicación actual obtenida correctamente';
+        _cargandoGps = false;
+      });
+    } catch (e) {
+      setState(() {
+        _estadoGps = 'Error al obtener ubicación: $e';
+        _cargandoGps = false;
+      });
     }
-
-    _limpiarFormulario();
-    await _cargarTareas();
   }
 
-  void _prepararEdicion(Map<String, dynamic> tarea) {
-    setState(() {
-      _idEditando = tarea['id'] as int;
-      _tituloCtrl.text = tarea['titulo'] as String;
-      _descCtrl.text = (tarea['descripcion'] ?? '') as String;
-    });
+  Future<void> _abrirEnMapa(double lat, double lng) async {
+    final uri = Uri.parse(
+      'https://www.google.com/maps/search/?api=1&query=$lat,$lng',
+    );
+    final lanzado = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!lanzado && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No se pudo abrir la aplicación de mapas.'),
+        ),
+      );
+    }
   }
 
-  void _limpiarFormulario() {
-    setState(() {
-      _idEditando = null;
-      _tituloCtrl.clear();
-      _descCtrl.clear();
-    });
-    FocusScope.of(context).unfocus();
-  }
-
-  Future<void> _confirmarEliminacion(int id, String titulo) async {
-    final confirmar = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Eliminar tarea'),
-        content: Text('¿Deseas eliminar "$titulo"?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            child: const Text('Eliminar'),
-          ),
-        ],
-      ),
+  String _formatearDistancia(double latDestino, double lngDestino) {
+    if (_posicionActual == null) {
+      return 'Obtén tu GPS para calcular distancia';
+    }
+    final metros = Geolocator.distanceBetween(
+      _posicionActual!.latitude,
+      _posicionActual!.longitude,
+      latDestino,
+      lngDestino,
     );
 
-    if (confirmar == true) {
-      await TareasDB.eliminar(id);
-      if (_idEditando == id) _limpiarFormulario();
-      await _cargarTareas();
-      _mostrarMensaje('Tarea eliminada');
+    if (metros >= 1000) {
+      return '${(metros / 1000).toStringAsFixed(2)} km de distancia';
     }
+    return '${metros.toStringAsFixed(1)} m de distancia';
   }
 
-  Future<void> _cambiarFiltro(String nuevoFiltro) async {
-    await PreferenciasService.guardarFiltro(nuevoFiltro);
-    setState(() {
-      _filtroActual = nuevoFiltro;
-    });
-    await _cargarTareas();
-  }
+  Future<void> _mostrarDialogoAgregarPunto() async {
+    final nombreCtrl = TextEditingController();
+    final latCtrl = TextEditingController(
+      text: _posicionActual != null
+          ? _posicionActual!.latitude.toStringAsFixed(6)
+          : '',
+    );
+    final lngCtrl = TextEditingController(
+      text: _posicionActual != null
+          ? _posicionActual!.longitude.toStringAsFixed(6)
+          : '',
+    );
 
-  Future<void> _editarNombreUsuario() async {
-    final ctrl = TextEditingController(text: _nombreUsuario);
-    final nuevoNombre = await showDialog<String>(
+    final agregado = await showDialog<PuntoInteres>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Nombre de usuario'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(labelText: 'Tu nombre'),
+        title: const Text('Guardar Punto de Interés'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nombreCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Nombre del lugar *',
+                  hintText: 'Ej. Biblioteca, Cafetería...',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: latCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                ),
+                decoration: const InputDecoration(labelText: 'Latitud *'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: lngCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                ),
+                decoration: const InputDecoration(labelText: 'Longitud *'),
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -149,195 +208,185 @@ class _TareasScreenState extends State<TareasScreen> {
             child: const Text('Cancelar'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            onPressed: () {
+              final nombre = nombreCtrl.text.trim();
+              final lat = double.tryParse(latCtrl.text.trim());
+              final lng = double.tryParse(lngCtrl.text.trim());
+              if (nombre.isNotEmpty && lat != null && lng != null) {
+                Navigator.pop(
+                  ctx,
+                  PuntoInteres(nombre: nombre, latitud: lat, longitud: lng),
+                );
+              }
+            },
             child: const Text('Guardar'),
           ),
         ],
       ),
     );
 
-    if (nuevoNombre != null && nuevoNombre.isNotEmpty) {
-      await PreferenciasService.guardarUsuario(nuevoNombre);
-      setState(() => _nombreUsuario = nuevoNombre);
+    if (agregado != null) {
+      setState(() {
+        _puntos.insert(0, agregado);
+      });
     }
-  }
-
-  void _mostrarMensaje(String texto) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(texto), duration: const Duration(seconds: 2)),
-    );
-  }
-
-  @override
-  void dispose() {
-    _tituloCtrl.dispose();
-    _descCtrl.dispose();
-    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Gestor Offline de Tareas',
-              style: TextStyle(fontSize: 18),
-            ),
-            Text(
-              'Usuario: $_nombreUsuario (Modo Local)',
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.normal,
+        title: const Text('GPS y Puntos de Interés'),
+        actions: [
+          if (_posicionActual != null)
+            IconButton(
+              icon: const Icon(Icons.map),
+              tooltip: 'Ver mi ubicación en Google Maps',
+              onPressed: () => _abrirEnMapa(
+                _posicionActual!.latitude,
+                _posicionActual!.longitude,
               ),
             ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.person),
-            tooltip: 'Cambiar usuario',
-            onPressed: _editarNombreUsuario,
-          ),
         ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _mostrarDialogoAgregarPunto,
+        icon: const Icon(Icons.add_location_alt),
+        label: const Text('Guardar lugar'),
       ),
       body: Padding(
         padding: const EdgeInsets.all(16.0),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Formulario de Alta / Edición
-            Form(
-              key: _formKey,
-              child: Column(
-                children: [
-                  TextFormField(
-                    controller: _tituloCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Título de la tarea *',
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: (v) => (v == null || v.trim().isEmpty)
-                        ? 'El título es obligatorio'
-                        : null,
-                  ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: _descCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Descripción (opcional)',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: _guardarTarea,
-                          icon: Icon(
-                            _idEditando == null ? Icons.add : Icons.save,
-                          ),
-                          label: Text(
-                            _idEditando == null
-                                ? 'Guardar Tarea'
-                                : 'Actualizar Tarea',
-                          ),
+            // Tarjeta de ubicación actual
+            Card(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.my_location,
+                          size: 32,
+                          color: Colors.blue,
                         ),
-                      ),
-                      if (_idEditando != null) ...[
-                        const SizedBox(width: 8),
-                        OutlinedButton(
-                          onPressed: _limpiarFormulario,
-                          child: const Text('Cancelar'),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            _estadoGps,
+                            style: const TextStyle(fontWeight: FontWeight.w500),
+                          ),
                         ),
                       ],
+                    ),
+                    if (_posicionActual != null) ...[
+                      const Divider(height: 20),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          Text(
+                            'Lat: ${_posicionActual!.latitude.toStringAsFixed(5)}',
+                          ),
+                          Text(
+                            'Lng: ${_posicionActual!.longitude.toStringAsFixed(5)}',
+                          ),
+                          Text(
+                            '±${_posicionActual!.accuracy.toStringAsFixed(1)} m',
+                          ),
+                        ],
+                      ),
                     ],
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 24),
-
-            // Filtro persistente con SharedPreferences
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'todas', label: Text('Todas')),
-                ButtonSegment(value: 'pendientes', label: Text('Pendientes')),
-                ButtonSegment(value: 'completadas', label: Text('Completadas')),
-              ],
-              selected: {_filtroActual},
-              onSelectionChanged: (seleccion) =>
-                  _cambiarFiltro(seleccion.first),
-            ),
-            const SizedBox(height: 12),
-
-            // Lista de Tareas desde SQLite
-            Expanded(
-              child: _tareas.isEmpty
-                  ? const Center(child: Text('No hay tareas en esta vista.'))
-                  : ListView.builder(
-                      itemCount: _tareas.length,
-                      itemBuilder: (context, index) {
-                        final t = _tareas[index];
-                        final completada = (t['completada'] as int) == 1;
-                        final pendienteSync =
-                            (t['pendiente_sincronizar'] as int) == 1;
-
-                        return Card(
-                          child: ListTile(
-                            onTap: () => _prepararEdicion(t),
-                            leading: Checkbox(
-                              value: completada,
-                              onChanged: (valor) async {
-                                await TareasDB.cambiarEstado(
-                                  t['id'] as int,
-                                  valor ?? false,
-                                );
-                                await _cargarTareas();
-                              },
-                            ),
-                            title: Text(
-                              t['titulo'] as String,
-                              style: TextStyle(
-                                decoration: completada
-                                    ? TextDecoration.lineThrough
-                                    : null,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            subtitle: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if ((t['descripcion'] ?? '')
-                                    .toString()
-                                    .isNotEmpty)
-                                  Text(t['descripcion'] as String),
-                                if (pendienteSync)
-                                  const Text(
-                                    '● Guardado localmente (pendiente de sincronizar)',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: Colors.orange,
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: _cargandoGps ? null : _obtenerUbicacion,
+                            icon: _cargandoGps
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
                                     ),
-                                  ),
-                              ],
-                            ),
-                            trailing: IconButton(
-                              icon: const Icon(
-                                Icons.delete_outline,
-                                color: Colors.red,
-                              ),
-                              onPressed: () => _confirmarEliminacion(
-                                t['id'] as int,
-                                t['titulo'] as String,
-                              ),
+                                  )
+                                : const Icon(Icons.gps_fixed),
+                            label: Text(
+                              _cargandoGps
+                                  ? 'Obteniendo...'
+                                  : 'Obtener Ubicación',
                             ),
                           ),
-                        );
-                      },
+                        ),
+                        if (_posicionActual != null) ...[
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed: () => _abrirEnMapa(
+                              _posicionActual!.latitude,
+                              _posicionActual!.longitude,
+                            ),
+                            icon: const Icon(Icons.open_in_new),
+                            label: const Text('Mapa'),
+                          ),
+                        ],
+                      ],
                     ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Puntos de interés guardados (${_puntos.length})',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+
+            // Lista de puntos con cálculo de distancia
+            Expanded(
+              child: ListView.builder(
+                itemCount: _puntos.length,
+                itemBuilder: (context, index) {
+                  final punto = _puntos[index];
+                  return Card(
+                    child: ListTile(
+                      leading: const CircleAvatar(child: Icon(Icons.place)),
+                      title: Text(
+                        punto.nombre,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Lat: ${punto.latitud.toStringAsFixed(4)}, Lng: ${punto.longitud.toStringAsFixed(4)}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          Text(
+                            _formatearDistancia(punto.latitud, punto.longitud),
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: _posicionActual != null
+                                  ? Colors.teal
+                                  : Colors.grey,
+                            ),
+                          ),
+                        ],
+                      ),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.directions, color: Colors.blue),
+                        tooltip: 'Abrir en Google Maps',
+                        onPressed: () =>
+                            _abrirEnMapa(punto.latitud, punto.longitud),
+                      ),
+                    ),
+                  );
+                },
+              ),
             ),
           ],
         ),
